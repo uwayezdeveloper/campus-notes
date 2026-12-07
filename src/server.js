@@ -13,6 +13,7 @@ const metrics = require('./metrics.js');
 
 function createApp() {
   const app = express();
+  app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
   app.locals.db = open();
 
