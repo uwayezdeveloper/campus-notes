@@ -1,0 +1,72 @@
+# Project name: fixes the prefix of every network and volume (campus-notes_...)
+name: campus-notes
+ 
+services:
+  # The campus-notes web application built and pushed in Activity 11
+  campus-notes:
+    # REG comes from .env; TAG defaults to v1.0.0 (Step 9 releases v1.1.0)
+    image: ${REG:?set REG in .env}/campus-notes:${TAG:-v1.0.0}
+    # Lets "docker compose build" rebuild the image from the local Dockerfile
+    build: .
+    container_name: campus-notes
+    restart: unless-stopped
+    # Port 3000 reachable by other services on the network only, not the host
+    expose: ["3000"]
+    environment:
+      # Compose refuses to start if the value is missing
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+    volumes:
+      # Named volume holding the SQLite database (DB_PATH=/data/campus-notes.db)
+      - notes-data:/data
+    # Internal network only
+    networks: [backend]
+ 
+  # Nginx reverse proxy: the only service published on the host
+  nginx:
+    image: nginx:stable-alpine
+    container_name: nginx
+    restart: unless-stopped
+    # Publish container port 80 on host port 80
+    ports: ["80:80"]
+    volumes:
+      # Bind mount: our nginx.conf from the host, read-only
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # Start only after the campus-notes HEALTHCHECK reports healthy
+    depends_on:
+      campus-notes:
+        condition: service_healthy
+    networks: [frontend, backend]
+ 
+  # Sidecar that copies the live SQLite database to a second volume every minute
+  db-backup:
+    image: alpine:3.20
+    container_name: db-backup
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        apk add --no-cache sqlite >/dev/null
+        while true; do
+          sqlite3 /data/campus-notes.db ".backup /backup/campus-notes-latest.db"
+          sleep 60
+        done
+    volumes:
+      # Same database volume as campus-notes (shared storage)
+      - notes-data:/data
+      # Separate named volume for the backup copies
+      - backup-data:/backup
+    depends_on:
+      campus-notes:
+        condition: service_healthy
+    networks: [backend]
+ 
+# User-defined bridge networks (campus-notes_frontend, campus-notes_backend)
+networks:
+  frontend:
+  backend:
+ 
+# Named volumes (campus-notes_notes-data, campus-notes_backup-data)
+volumes:
+  notes-data:
+  backup-data:
